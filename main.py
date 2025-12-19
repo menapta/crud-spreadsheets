@@ -120,36 +120,12 @@ class AppendRequest(BaseModel):
     values: List[List[Any]] 
 
 
-def get_next_id(service: Any, sheet_name: str = "pag1") -> int:
-    range_ids = f"{sheet_name}!A2:A"
-    result: Dict[str, Any] = (
-        service.spreadsheets()
-        .values()
-        .get(spreadsheetId=SPREADSHEET_ID, range=range_ids)
-        .execute()
-    )
-    values: List[List[str]] = result.get("values", [])
-
-    if not values:
-        return 1 
-
-    last_row: List[str] = values[-1]
-    last_id_str: str = last_row[0] if last_row else "0"
-    try:
-        last_id: int = int(last_id_str)
-    except ValueError:
-        last_id = 0
-
-    return last_id + 1
-
-
-
 class AppendRequest(BaseModel):
     range: str = "pag1!A1"
     values: List[List[Any]] 
 
 
-def get_next_id(service: Any, sheet_name: str = "pag1") -> int:
+def getNextId(service: Any, sheet_name: str = "pag1") -> int:
     range_ids = f"{sheet_name}!A2:A"
     result: Dict[str, Any] = (
         service.spreadsheets()
@@ -172,7 +148,7 @@ def get_next_id(service: Any, sheet_name: str = "pag1") -> int:
     return last_id + 1
 
 
-def find_row_index_by_id(service: Any, sheet_name: str, record_id: int) -> Optional[int]:
+def findRowIndexById(service: Any, sheet_name: str, record_id: int) -> Optional[int]:
     """
     Retorna o índice da linha (0-based, relativo à planilha) onde está o ID.
     Ex.: cabeçalho na linha 1 -> A2 é índice 1, A3 índice 2, etc.
@@ -200,7 +176,7 @@ def find_row_index_by_id(service: Any, sheet_name: str, record_id: int) -> Optio
 
     return None
 
-def get_existing_emails(service: Any, sheet_name: str = "pag1") -> set[str]:
+def getExistingEmails(service: Any, sheet_name: str = "pag1") -> set[str]:
     range_emails = f"{sheet_name}!E2:E"
     result: Dict[str, Any] = (
         service.spreadsheets()
@@ -228,7 +204,7 @@ def insertData() -> Any:
     body_json: Dict[str, Any] = request.get_json(force=True)  # type: ignore[assignment]
     append_request = AppendRequest(**body_json)
 
-    existing_emails = get_existing_emails(service)
+    existing_emails = getExistingEmails(service)
 
     valid_rows: List[List[Any]] = []
     for row in append_request.values:
@@ -256,7 +232,7 @@ def insertData() -> Any:
             }
         ), 200
 
-    base_id: int = get_next_id(service)
+    base_id: int = getNextId(service)
     values_with_ids: List[List[Any]] = []
     for offset, row in enumerate(valid_rows):
         current_id = base_id + offset
@@ -326,7 +302,7 @@ def deleteData() -> Any:
 
     sheet_name = "pag1"
 
-    row_index = find_row_index_by_id(service, sheet_name, record_id)
+    row_index = findRowIndexById(service, sheet_name, record_id)
     if row_index is None:
         return jsonify({"deleted": False, "message": f"ID {record_id} não encontrado"}), 404
 

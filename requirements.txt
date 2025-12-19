@@ -4,3 +4,5 @@ google-auth==2.35.0
 google-auth-oauthlib==1.2.1
 google-auth-httplib2==0.2.0
 gunicorn==23.0.0
+python-dotenv<2.0   
+pydantic==2.8.0

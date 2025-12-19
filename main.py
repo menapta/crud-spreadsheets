@@ -23,6 +23,7 @@ EMAIL_REGEX = re.compile(
 SCOPES_ENV: str = os.getenv("SCOPES", "")
 SPREADSHEET_ID: str = os.getenv("SPREADSHEET_ID", "")
 SCOPES: List[str] = [s.strip() for s in SCOPES_ENV.split(",") if s.strip()]
+SHEET_ID = int(os.getenv("SHEET_ID", "0"))  # id numérico da aba 'pag1'
 
 
 class AppendRequest(BaseModel):
@@ -44,7 +45,6 @@ class GoogleAPIResponse(BaseModel):
 
 
 def getLocalAddress() -> str:
-    """Pega o IP local da máquina."""
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         s.connect(("8.8.8.8", 80))
@@ -116,9 +116,8 @@ def readData() -> Any:
 
 
 class AppendRequest(BaseModel):
-    # range agora é a partir da COLUNA **B**, porque a COLUNA A será o ID
     range: str = "pag1!B:B"
-    values: List[List[Any]]  # apenas os dados, sem o ID
+    values: List[List[Any]] 
 
 
 def get_next_id(service: Any, sheet_name: str = "pag1") -> int:
@@ -132,7 +131,7 @@ def get_next_id(service: Any, sheet_name: str = "pag1") -> int:
     values: List[List[str]] = result.get("values", [])
 
     if not values:
-        return 1  # primeira linha de dados
+        return 1 
 
     last_row: List[str] = values[-1]
     last_id_str: str = last_row[0] if last_row else "0"
@@ -147,7 +146,7 @@ def get_next_id(service: Any, sheet_name: str = "pag1") -> int:
 
 class AppendRequest(BaseModel):
     range: str = "pag1!A1"
-    values: List[List[Any]]  # [ [nome, sobrenome, idade, email], ... ]
+    values: List[List[Any]] 
 
 
 def get_next_id(service: Any, sheet_name: str = "pag1") -> int:
@@ -172,6 +171,34 @@ def get_next_id(service: Any, sheet_name: str = "pag1") -> int:
 
     return last_id + 1
 
+
+def find_row_index_by_id(service: Any, sheet_name: str, record_id: int) -> Optional[int]:
+    """
+    Retorna o índice da linha (0-based, relativo à planilha) onde está o ID.
+    Ex.: cabeçalho na linha 1 -> A2 é índice 1, A3 índice 2, etc.
+    """
+    range_ids = f"{sheet_name}!A2:A"
+    result: Dict[str, Any] = (
+        service.spreadsheets()
+        .values()
+        .get(spreadsheetId=SPREADSHEET_ID, range=range_ids)
+        .execute()
+    )
+    values: List[List[str]] = result.get("values", [])
+
+    for i, row in enumerate(values):
+        if not row:
+            continue
+        cell_value = row[0]
+        try:
+            current_id = int(cell_value)
+        except ValueError:
+            continue
+
+        if current_id == record_id:
+            return i + 1 
+
+    return None
 
 def get_existing_emails(service: Any, sheet_name: str = "pag1") -> set[str]:
     range_emails = f"{sheet_name}!E2:E"
@@ -260,68 +287,6 @@ def insertData() -> Any:
     )
 
 
-
-
-
-# @app.route("/create", methods=["POST"])
-# def insertData() -> Any:
-#     service = SheetsService()
-
-#     body_json: Dict[str, Any] = request.get_json(force=True)  
-#     append_request = AppendRequest(**body_json)
-
-#     base_id: int = get_next_id(service)
-
-#     values_with_ids: List[List[Any]] = []
-#     for offset, row in enumerate(append_request.values):
-#         current_id = base_id + offset
-#         values_with_ids.append([current_id, *row])
-
-#     range_name: str = "pag1!A1"
-
-#     body_google: Dict[str, Any] = {"values": values_with_ids}
-#     result: Dict[str, Any] = (
-#         service.spreadsheets()
-#         .values()
-#         .append(
-#             spreadsheetId=SPREADSHEET_ID,
-#             range=range_name,
-#             valueInputOption="RAW",
-#             insertDataOption="INSERT_ROWS",
-#             body=body_google,
-#         )
-#         .execute()
-#     )
-
-#     return jsonify(result)
-
-
-# @app.route("/create", methods=["POST"])
-# def insertData() -> Any:
-#     service: Resource = SheetsService()
-
-#     # Valida e tipa o body de entrada
-#     body_json: Dict[str, Any] = request.get_json(force=True)  # type: ignore[assignment]
-#     append_request: AppendRequest = AppendRequest(**body_json)
-
-#     body_google: Dict[str, Any] = {"values": append_request.values}
-#     result: Dict[str, Any] = (
-#         service.spreadsheets()
-#         .values()
-#         .append(
-#             spreadsheetId=SPREADSHEET_ID,
-#             range=append_request.range,
-#             valueInputOption="RAW",
-#             insertDataOption="INSERT_ROWS",
-#             body=body_google,
-#         )
-#         .execute()
-#     )
-
-#     response = GoogleAPIResponse(raw=result)
-#     return jsonify(response.model_dump())
-
-
 @app.route("/update", methods=["PUT"])
 def updateData() -> Any:
     service: Resource = SheetsService()
@@ -348,22 +313,53 @@ def updateData() -> Any:
 
 @app.route("/delete", methods=["DELETE"])
 def deleteData() -> Any:
-    service: Resource = SheetsService()
-    range_name: str = request.args.get("range", "")
+    service = SheetsService()
 
-    result: Dict[str, Any] = (
+    id_str = request.args.get("id")
+    if not id_str:
+        return jsonify({"error": "Parâmetro 'id' é obrigatório"}), 400
+
+    try:
+        record_id = int(id_str)
+    except ValueError:
+        return jsonify({"error": "Parâmetro 'id' deve ser inteiro"}), 400
+
+    sheet_name = "pag1"
+
+    row_index = find_row_index_by_id(service, sheet_name, record_id)
+    if row_index is None:
+        return jsonify({"deleted": False, "message": f"ID {record_id} não encontrado"}), 404
+
+    body = {
+        "requests": [
+            {
+                "deleteDimension": {
+                    "range": {
+                        "sheetId": SHEET_ID,
+                        "dimension": "ROWS",
+                        "startIndex": row_index,       
+                        "endIndex": row_index + 1     
+                    }
+                }
+            }
+        ]
+    }
+
+    result = (
         service.spreadsheets()
-        .values()
-        .clear(
-            spreadsheetId=SPREADSHEET_ID,
-            range=range_name,
-            body={},
-        )
+        .batchUpdate(spreadsheetId=SPREADSHEET_ID, body=body)
         .execute()
     )
 
-    response = GoogleAPIResponse(raw=result)
-    return jsonify(response.model_dump())
+    return jsonify(
+        {
+            "deleted": True,
+            "id": record_id,
+            "row_index": row_index,
+            "result": result,
+        }
+    )
+
 
 
 if __name__ == "__main__":
